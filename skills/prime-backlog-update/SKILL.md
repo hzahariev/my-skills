@@ -1,6 +1,6 @@
 ---
 name: prime-backlog-update
-description: Draft a weekly status update on the Prime go-live backlog (the Linear "Prime Backlog" view: every issue carrying the PRIME label, across all squads, minus items shipped more than 30 days ago) — pull current statuses, group by lifecycle, highlight what moved, and format it as a ready-to-send Slack message for #c_prime-storage. Use when the user says "prime backlog update", "prime status update", "where does prime's backlog stand", or invokes /prime-backlog-update.
+description: Draft a weekly status update on the Prime go-live backlog (the Linear "Prime Backlog" view: every issue carrying the PRIME label, across all squads, minus items shipped or closed more than 30 days ago) — pull current statuses, group by lifecycle, highlight what moved, and format it as a ready-to-send Slack message for #c_prime-storage. Use when the user says "prime backlog update", "prime status update", "where does prime's backlog stand", or invokes /prime-backlog-update.
 disable-model-invocation: true
 ---
 
@@ -8,9 +8,9 @@ disable-model-invocation: true
 
 Produce a short, leadership-friendly Slack message on where Prime's go-live feedback stands: what shipped, what's in QA/review, what's committed for dev, what's being scoped, and recent backlog cleanup. Plain-English status (no eng jargon), one ticket per bullet, each bullet leading with its `[TICKET-ID]` and ending with the owning squad.
 
-Scope = the Linear view **Prime Backlog** (https://linear.app/cubbystorage/view/prime-backlog-7e9e48ebdec5): **every issue carrying the workspace label `PRIME`** (label id `9cedd0aa-1a69-49f9-9ecf-b92b993a9b58`), whatever its team or project, **minus issues shipped more than 30 days ago** (`statusType` completed with `completedAt` before 00:00 UTC of today − 30 days — they stay in the Linear view but are out of the post). On 03 Dec 2026 the view held 478 issues across nine squads (Core FMS 175, Product 116, Communications 89, Onboarding 51, Storefront 16, Revenue Management 15, Reporting 14, AI 1, Design System 1); dropping the 135 shipped before 03 Nov left **N = 343**. Do **not** filter by team or project.
+Scope = the Linear view **Prime Backlog** (https://linear.app/cubbystorage/view/prime-backlog-7e9e48ebdec5): **every issue carrying the workspace label `PRIME`** (label id `9cedd0aa-1a69-49f9-9ecf-b92b993a9b58`), whatever its team or project, **minus issues shipped or closed more than 30 days ago** (`statusType` completed with `completedAt`, or canceled/duplicate with `canceledAt`, before 00:00 UTC of today − 30 days — they stay in the Linear view but are out of the post). On 03 Dec 2026 the view held 478 issues across nine squads (Core FMS 175, Product 116, Communications 89, Onboarding 51, Storefront 16, Revenue Management 15, Reporting 14, AI 1, Design System 1); dropping the 135 shipped and the 48 closed before 03 Nov left **N = 295**. Do **not** filter by team or project.
 
-Scope decision (Hristo, 03 Dec 2026): the post covers whatever is in the view — the whole `PRIME` label — not only the issues inside the projects labelled `Prime Go Live Feedback` (~60 issues), which is what this skill rebuilt before. Same-day refinement: shipped items older than 30 days are excluded, so N stops growing with every old shipment.
+Scope decision (Hristo, 03 Dec 2026): the post covers whatever is in the view — the whole `PRIME` label — not only the issues inside the projects labelled `Prime Go Live Feedback` (~60 issues), which is what this skill rebuilt before. Same-day refinement: shipped and closed items older than 30 days are excluded, so N stops growing with every old shipment or clean-up.
 
 ---
 
@@ -22,7 +22,7 @@ The cutoff is the `ts` of the most recent prior `Prime backlog — status update
 
 ### 1b. Census — one query, no titles
 
-`list_issues` with `label`: `9cedd0aa-1a69-49f9-9ecf-b92b993a9b58` (filter by ID — the name `PRIME` is not unique across teams), **no `team`, no `project`, no `customView`**, `limit`: `250`, `fields`: `id, status, statusType, team, completedAt, canceledAt` — **no titles, no descriptions**. Follow `cursor` until `hasNextPage` is false (two pages at today's size). Dedupe by id — this is the whole view. Then apply the **shipped window** locally: drop every row with `statusType` completed and `completedAt` earlier than 00:00 UTC of today − 30 days (the label query cannot express "not completed, or completed recently", so the census is pulled in full and trimmed here). What remains is **N**: it gives the 📊 counts, the bucket membership for Step 2 and the ids that moved since the cutoff for Step 3. Keep sub-issues (the view shows them).
+`list_issues` with `label`: `9cedd0aa-1a69-49f9-9ecf-b92b993a9b58` (filter by ID — the name `PRIME` is not unique across teams), **no `team`, no `project`, no `customView`**, `limit`: `250`, `fields`: `id, status, statusType, team, completedAt, canceledAt` — **no titles, no descriptions**. Follow `cursor` until `hasNextPage` is false (two pages at today's size). Dedupe by id — this is the whole view. Then apply the **30-day window** locally: drop every row with `statusType` completed and `completedAt` earlier than 00:00 UTC of today − 30 days, and every row with `statusType` canceled or duplicate and `canceledAt` earlier than that same moment (the label query cannot express "open, or shipped/closed recently", so the census is pulled in full and trimmed here). What remains is **N**: it gives the 📊 counts, the bucket membership for Step 2 and the ids that moved since the cutoff for Step 3. Keep sub-issues (the view shows them).
 
 Never use `customView`: the MCP applies the view's owning team (Product) on top of the saved filter and returns only that team's share — 116 of 478 on 03 Dec 2026 — with `hasNextPage` false, so nothing looks wrong.
 
@@ -42,7 +42,7 @@ For closures since the cutoff (🧹), take the census ids with `statusType` canc
 
 ### Sanity
 
-On 03 Dec 2026 the full census was 478 and N (after the shipped window) was 343. The full census only grows — shipped and closed items stay in the view — and N moves slowly, because only the 30-day shipped window rolls. **A full census below 300, or an N below 200, means the pull was team-scoped or dropped a page** (a single-team pull looks like ~116 or ~175 before the window); stop and say so rather than report on a partial set. A census far above the previous post's is not an error — a squad may have bulk-labelled issues — but mention it in the run report.
+On 03 Dec 2026 the full census was 478 and N (after the 30-day window) was 295. The full census only grows — shipped and closed items stay in the view — while N breathes with the window (it will dip when the bulk clean-up of 19 Nov 2026 ages out; open items alone were 156). **A full census below 300, or an N below 150, means the pull was team-scoped or dropped a page** (a single-team pull looks like ~116 or ~175 before the window); stop and say so rather than report on a partial set. A census far above the previous post's is not an error — a squad may have bulk-labelled issues — but mention it in the run report.
 
 ---
 
@@ -52,12 +52,12 @@ Squads name their states differently, so bucket by `statusType` first and by nam
 
 | Group | Maps from |
 |---|---|
-| 🚢 Shipped | `statusType` completed (Released, Done / Shipped) **and** `completedAt` within the shipped window — older shipments were dropped in Step 1b |
+| 🚢 Shipped | `statusType` completed (Released, Done / Shipped) **and** `completedAt` within the 30-day window — older shipments were dropped in Step 1b |
 | 🧪 Built — in QA / review | `statusType` started (In Progress, PR in Review, Merged, In QA / Design Review) |
 | 🛠️ Committed for dev | `statusType` unstarted **and** state named Ready for Dev / To Do Now |
 | ✍️ Being scoped next | `statusType` unstarted **and** state named In Refinement / In Design |
 | 📋 Backlog / triage | `statusType` backlog or triage |
-| 🧹 Closed | `statusType` canceled or duplicate (Cancelled, Won't Fix / Can't repro, Duplicate) |
+| 🧹 Closed | `statusType` canceled or duplicate (Cancelled, Won't Fix / Can't repro, Duplicate) **and** `canceledAt` within the 30-day window — older closures were dropped in Step 1b |
 
 Any other `unstarted` state a squad uses (e.g. a plain Todo) counts as 🛠️ Committed for dev, so the 📊 counts always reconcile to N.
 
@@ -93,7 +93,7 @@ Slack mrkdwn (single `*` for bold). Keep it short. Translate eng statuses to pla
 ```
 *🏷️ Prime go-live backlog — where things stand (DD Mon)*
 
-Quick status on Prime's go-live feedback — *N tracked across squads* (shipped more than 30 days ago not counted). What's moved:
+Quick status on Prime's go-live feedback — *N tracked across squads* (shipped or closed more than 30 days ago not counted). What's moved:
 
 🚢 *Shipped — new since last update (DD Mon)*
 • [TICKET-ID] Plain-English outcome — Squad
@@ -111,8 +111,9 @@ _(only tickets that newly reached a completed state since the previous update �
 🧹 *Backlog cleanup*
 • [TICKET-ID] ... — Squad
 
-📊 *Of N:* a shipped in the last 30 days · b in QA/review · c committed · d scoping · e backlog/triage · f closed _(duplicates of other tickets or cancelled/won't do)_
+📊 *Of N:* a shipped in the last 30 days · b in QA/review · c committed · d scoping · e backlog/triage · f closed in the last 30 days _(duplicates of other tickets or cancelled/won't do)_
 📋 *Backlog / triage by squad:* Squad e1 · Squad e2 · Squad e3 · …
+_Counts leave out issues shipped or cancelled more than 30 days ago; the board below still lists them._
 
 Board: https://linear.app/cubbystorage/view/prime-backlog-7e9e48ebdec5
 ```
@@ -122,8 +123,10 @@ Board: https://linear.app/cubbystorage/view/prime-backlog-7e9e48ebdec5
 - 🧪 bullets carry the real sub-status in parentheses before the squad: `(built, in QA)` for Merged / PR in Review / In QA, `(in development)` for In Progress — never call an In Progress item built.
 - Keep it short: 🧪 lists **at most 8 bullets**, 🛠️ and ✍️ **at most 6 each** — items that entered the group since the cutoff first, then by priority — and close a truncated section with `_+N more in Linear_`. 🚢 lists the full delta (it is a handful per week).
 - One ticket per bullet — no `·`-joined multi-item lines.
-- The 📊 snapshot counts must sum to the total N. The `a shipped` count is every issue that reached a completed state **in the last 30 days** (the shipped window from Step 1b), so it is normally **larger** than the number of bullets in `🚢 Shipped` (delta since the previous post only, per Step 3). That difference is expected; keep the 30-day count so the row still sums to N.
+- The 📊 snapshot counts must sum to the total N. The `a shipped` count is every issue that reached a completed state **in the last 30 days**, and `f closed` every issue cancelled or marked duplicate in the same window (Step 1b), so `a` is normally **larger** than the number of bullets in `🚢 Shipped` (delta since the previous post only, per Step 3). That difference is expected; keep the 30-day counts so the row still sums to N.
 - The 📋 line breaks the `e backlog/triage` count down by squad, descending, omitting squads at 0 — this is where the Core FMS share stands out. Its numbers must sum to `e`.
+- Keep the italic note under 📋 saying the counts leave out issues shipped or cancelled more than 30 days ago — readers compare week to week and must know that old items roll off rather than get done.
+- **First post under this scope** (the first one after 03 Dec 2026): add one sentence under the header saying the update now covers the whole Prime Backlog board across all squads, with shipped or cancelled items older than 30 days left out, so the numbers are not comparable with earlier posts.
 - Always gloss the "closed" count in plain English.
 - Lead with what *moved*; don't list every backlog/triage item — the 📊 and 📋 lines are the summary.
 - In the cleanup section, only claim reasons for closures you can verify (e.g. a duplicate's canonical ticket); otherwise report counts.
